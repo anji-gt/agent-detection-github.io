@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Agent Detection</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1c1b19; --muted: #6b6860; --line: #e4e1d8;
+    --human: #1f7a4d; --human-bg: #e3f3ea; --sus: #a15c00; --sus-bg: #fdf0dc;
+    --agent: #b3261e; --agent-bg: #fbe4e2; --accent: #2f4ea8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --card: #1f1f1d; --ink: #eeece6; --muted: #a29f96; --line: #33322e;
+      --human: #6fd3a0; --human-bg: #173326; --sus: #f1b65c; --sus-bg: #3a2c14;
+      --agent: #ff8a80; --agent-bg: #3d1a18; --accent: #8fa8ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  h2 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 12px; }
+
+  .verdict { display: flex; align-items: center; gap: 18px; }
+  .gauge { --v: 0; --c: var(--human); width: 92px; height: 92px; border-radius: 50%; flex: none;
+    background: conic-gradient(var(--c) calc(var(--v) * 1%), var(--line) 0);
+    display: grid; place-items: center; transition: --v .3s; }
+  .gauge span { width: 72px; height: 72px; border-radius: 50%; background: var(--card);
+    display: grid; place-items: center; font-weight: 700; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+  .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-weight: 600; font-size: .95rem; }
+  .human .badge { background: var(--human-bg); color: var(--human); }
+  .suspicious .badge { background: var(--sus-bg); color: var(--sus); }
+  .agent .badge { background: var(--agent-bg); color: var(--agent); }
+  .verdict p { margin: 6px 0 0; color: var(--muted); font-size: .93rem; }
+
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: .93rem; }
+  dt { color: var(--muted); }
+  dd { margin: 0; word-break: break-word; }
+  .ua { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .8rem; color: var(--muted); }
+
+  ul.signals { list-style: none; margin: 0; padding: 0; }
+  ul.signals li { display: grid; grid-template-columns: 64px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  ul.signals li:first-child { border-top: 0; padding-top: 0; }
+  .w { font-size: .75rem; font-weight: 700; text-align: center; border-radius: 6px; padding: 2px 0; height: fit-content; }
+  .w.s { background: var(--agent-bg); color: var(--agent); }
+  .w.m { background: var(--sus-bg); color: var(--sus); }
+  .w.l { background: var(--line); color: var(--muted); }
+  .sig-label { font-weight: 600; }
+  .sig-detail { color: var(--muted); font-size: .88rem; }
+  .empty { color: var(--muted); font-size: .93rem; margin: 0; }
+
+  .test { display: flex; flex-wrap: wrap; gap: 10px; }
+  .test input { flex: 1 1 220px; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--ink); }
+  .test button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 10px; border: 0;
+    background: var(--accent); color: #fff; cursor: pointer; }
+  .hint { color: var(--muted); font-size: .88rem; margin: 10px 0 0; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 14px; }
+  .stat { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+  .stat small { color: var(--muted); }
+  details summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+  pre { background: var(--bg); padding: 12px; border-radius: 10px; overflow: auto; font-size: .78rem; }
+  footer { color: var(--muted); font-size: .82rem; margin-top: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>AI Agent Detection</h1>
+  <p class="sub">Checks whether this page is being opened by a person or driven by an AI agent / automation tool, and which in-app browser it's running in.</p>
+
+  <section class="card verdict human" id="verdict" aria-live="polite">
+    <div class="gauge" id="gauge"><span id="score">0</span></div>
+    <div>
+      <span class="badge" id="badge">Likely human</span>
+      <p id="verdict-text">No automation signals found yet. Interact with the page below to run the behaviour checks.</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Browser environment</h2>
+    <dl>
+      <dt>In-app browser</dt><dd id="env-inapp">—</dd>
+      <dt>Device</dt><dd id="env-device">—</dd>
+      <dt>User agent</dt><dd class="ua" id="env-ua">—</dd>
+    </dl>
+  </section>
+
+  <section class="card">
+    <h2>Signals detected</h2>
+    <ul class="signals" id="signals"></ul>
+    <p class="empty" id="no-signals">None so far.</p>
+  </section>
+
+  <section class="card">
+    <h2>Behaviour test</h2>
+    <form class="test" id="test-form" autocomplete="off">
+      <input id="test-input" name="name" placeholder="Type your name here" aria-label="Your name">
+      <button type="submit" id="test-btn">Submit</button>
+    </form>
+    <p class="hint">Agents tend to click exact element centres, click without moving a cursor, insert text without key presses, or fire synthetic events. Real people don't.</p>
+    <div class="stats">
+      <div class="stat"><b id="st-moves">0</b><small>pointer moves</small></div>
+      <div class="stat"><b id="st-clicks">0</b><small>clicks</small></div>
+      <div class="stat"><b id="st-keys">0</b><small>key presses</small></div>
+      <div class="stat"><b id="st-touch">0</b><small>touches</small></div>
+      <div class="stat"><b id="st-first">—</b><small>ms to first action</small></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Raw report (JSON)</summary>
+      <pre id="raw"></pre>
+    </details>
+  </section>
+
+  <footer>Detection is probabilistic: each signal carries a weight and the score is their sum (≥40 = agent, 20–39 = suspicious). Open DevTools can trigger the CDP check. Everything runs locally; nothing is sent anywhere.</footer>
+</main>
+
+<script src="agent-detect.js"></script>
+<script>
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const TEXT = {
+    human: ['Likely human', 'No strong automation signals. Keep interacting to run the behaviour checks.'],
+    suspicious: ['Suspicious', 'Some automation-like signals were found, but not enough to be sure.'],
+    agent: ['Likely AI agent / automation', 'Strong signals that this page is being driven by an agent or automation tool.'],
+  };
+  const COLOR = { human: 'var(--human)', suspicious: 'var(--sus)', agent: 'var(--agent)' };
+
+  function render(r) {
+    const v = $('verdict');
+    v.className = 'card verdict ' + r.verdict;
+    $('badge').textContent = TEXT[r.verdict][0];
+    $('verdict-text').textContent = TEXT[r.verdict][1];
+    $('score').textContent = r.score;
+    $('gauge').style.setProperty('--v', r.score);
+    $('gauge').style.setProperty('--c', COLOR[r.verdict]);
+
+    const e = r.environment;
+    $('env-inapp').textContent = e.inAppBrowser ? 'Yes — ' + e.app : 'No (regular browser)';
+    $('env-device').textContent = e.mobile ? 'Mobile' : 'Desktop';
+    $('env-ua').textContent = e.userAgent;
+
+    const ul = $('signals');
+    ul.innerHTML = '';
+    r.signals.forEach((s) => {
+      const li = document.createElement('li');
+      const cls = s.weight >= 40 ? 's' : s.weight >= 20 ? 'm' : 'l';
+      const lbl = s.weight >= 40 ? 'STRONG' : s.weight >= 20 ? 'MEDIUM' : 'WEAK';
+      li.innerHTML = '<span class="w ' + cls + '">' + lbl + '</span><div><div class="sig-label"></div><div class="sig-detail"></div></div>';
+      li.querySelector('.sig-label').textContent = s.label;
+      li.querySelector('.sig-detail').textContent = s.detail;
+      ul.appendChild(li);
+    });
+    $('no-signals').hidden = r.signals.length > 0;
+
+    const b = r.behaviour;
+    $('st-moves').textContent = b.mouseMoves;
+    $('st-clicks').textContent = b.clicks;
+    $('st-keys').textContent = b.keydowns;
+    $('st-touch').textContent = b.touches;
+    $('st-first').textContent = b.msToFirstInteraction == null ? '—' : b.msToFirstInteraction;
+    $('raw').textContent = JSON.stringify(r, null, 2);
+  }
+
+  // Behaviour counters update on every event, so refresh the UI periodically too.
+  AgentDetect.start({ onUpdate: render });
+  setInterval(() => render(AgentDetect.getReport()), 500);
+
+  $('test-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const r = AgentDetect.getReport();
+    console.log('[agent-detect]', r.verdict, r.score, r);
+  });
+})();
+</script>
+</body>
+</html>
