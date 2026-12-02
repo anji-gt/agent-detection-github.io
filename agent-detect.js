@@ -309,8 +309,8 @@
       network = { status: 'done', ip: j.ip, org, location: [j.city, j.country_name].filter(Boolean).join(', '), timeZone: j.timezone };
       if (DATACENTER.test(j.org || '')) {
         const relay = /Akamai|Cloudflare|Fastly/i.test(j.org) && /Safari\//.test(ua) && !/Chrome|CriOS/.test(ua);
-        flag('cloud', 'dcip', 'IP address belongs to a cloud / datacenter network', relay ? W.WEAK : W.STRONG,
-          org + (relay ? ' — could also be iCloud Private Relay' : ' — could also be a VPN'), 'network');
+        flag('cloud', 'dcip', 'VPN or datacenter IP address', relay ? W.WEAK : W.STRONG,
+          org + (relay ? ' — likely iCloud Private Relay' : ' — a VPN, or a browser running in the cloud. Only counted when the browser also looks like a server'), 'network');
       }
       const tz = safe(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
       if (j.timezone && tz && j.timezone !== tz) {
@@ -356,7 +356,37 @@
   ];
   let baseline = new Set();
 
+  // Visible control UI that AI agents add to the page while they work.
+  //   Claude in Chrome: adds #claude-agent-stop-container (the "Stop" button)
+  //   while running and leaves #claude-agent-animation-styles behind afterwards.
+  //   Comet: injects an overlay.js content script for its highlights/overlays.
+  const AGENT_MARKERS = [
+    ['[id^="claude-agent-"],[class*="claude-agent-"]', 'Claude in Chrome'],
+    ['[id*="comet-agent"],[class*="comet-agent"],[id*="perplexity"],[class*="perplexity-agent"]', 'Perplexity Comet'],
+    ['[id*="chatgpt-agent"],[class*="chatgpt-agent"],[id*="openai-agent"],[id*="atlas-agent"]', 'ChatGPT agent'],
+    ['[id*="manus-"],[class*="manus-agent"]', 'Manus'],
+    ['[id*="browser-use"],[class*="browser-use"],[data-browser-use-highlight],#playwright-highlight-container', 'browser-use / Playwright'],
+  ];
+  function agentDomScan() {
+    const hits = [];
+    AGENT_MARKERS.forEach(([sel, name]) => {
+      const el = safe(() => document.querySelector(sel));
+      if (el && !own.has(el)) hits.push([name, el]);
+    });
+    hits.forEach(([name, el]) => {
+      const leftover = el.tagName === 'STYLE';
+      flag('agent', 'marker-' + name, leftover ? name + ' agent ran on this page' : name + ' agent is controlling this page',
+        W.STRONG, '<' + el.tagName.toLowerCase() + (el.id ? ' id="' + el.id + '"' : '') + '> was added to the page', 'dom');
+    });
+    safe(() => performance.getEntriesByType('resource').forEach((r) => {
+      if (/-extension:\/\/[^/]+\/.*overlay\.js/i.test(r.name)) {
+        flag('agent', 'marker-overlay', 'Agent overlay script loaded', W.STRONG, r.name + ' — Comet loads this in agent mode', 'dom');
+      }
+    }));
+  }
+
   function extensionScan() {
+    agentDomScan();
     // Elements loading extension resources (web_accessible_resources)
     safe(() => {
       const sel = ['src', 'href', 'data'].map((a) => ['chrome', 'moz', 'safari-web', 'ms-browser', 'edge'].map((s) => '[' + a + '^="' + s + '-extension:"]').join(',')).join(',');
@@ -422,10 +452,12 @@
   function watchDom() {
     let t = null;
     const mo = new MutationObserver((muts) => {
+      // Agent control UI can be short-lived, so check for it right away
+      if (muts.some((m) => Array.from(m.addedNodes).some((n) => n.nodeType === 1 && /agent|overlay/i.test(n.id || '')))) agentDomScan();
       // Ignore the page's own re-renders: only react to added elements outside
       // our own nodes, or to attribute changes on <html>/<body>.
       const relevant = muts.some((m) => m.type === 'attributes' ||
-        Array.from(m.addedNodes).some((n) => n.nodeType === 1 && !own.has(n) && (m.target === document.body || m.target === document.documentElement || n.matches('[src],[href],[data]') || n.tagName.indexOf('-') !== -1)));
+        Array.from(m.addedNodes).some((n) => n.nodeType === 1 && !own.has(n) && (m.target === document.body || m.target === document.documentElement || /agent|overlay/i.test(n.id || '') || n.matches('[src],[href],[data]') || n.tagName.indexOf('-') !== -1)));
       if (relevant) { clearTimeout(t); t = setTimeout(extensionScan, 250); }
     });
     mo.observe(document.documentElement, { childList: true, subtree: true });
@@ -463,7 +495,16 @@
     }
   }
 
-  function onMove(e) { onEvent(e); stats.moves++; stats.lastMoveAt = performance.now(); }
+  const path = []; // recent mousemove points [t, x, y]
+  function onMove(e) {
+    onEvent(e);
+    stats.moves++;
+    stats.lastMoveAt = performance.now();
+    if (e.type === 'mousemove') {
+      path.push([stats.lastMoveAt, e.clientX, e.clientY]);
+      if (path.length > 30) path.shift();
+    }
+  }
 
   function onClick(e) {
     onEvent(e);
@@ -477,6 +518,22 @@
     if (t && t.width > 4 && e.clientX && e.clientY) {
       const cx = t.left + t.width / 2, cy = t.top + t.height / 2;
       if (Math.abs(e.clientX - cx) <= 1 && Math.abs(e.clientY - cy) <= 1) stats.centerClicks++;
+    }
+    // Pointer jumped straight onto the target. A real mouse or trackpad sends a
+    // stream of small moves on the way; agents driving the browser through the
+    // DevTools Protocol (Claude in Chrome, Comet, browser-use, Playwright …)
+    // send one move to the click point and click.
+    if (!env.mobile && stats.touches === 0) {
+      const recent = path.filter((p) => now - p[0] < 600);
+      const last = path[path.length - 1];
+      const prev = path[path.length - 2];
+      const onTarget = last && Math.abs(last[1] - e.clientX) <= 1 && Math.abs(last[2] - e.clientY) <= 1;
+      const jump = last && prev ? Math.hypot(last[1] - prev[1], last[2] - prev[2]) : Infinity;
+      if (onTarget && recent.length <= 2 && jump > 40) {
+        stats.jumpClicks = (stats.jumpClicks || 0) + 1;
+        flag('agent', 'jump', 'Pointer jumped straight onto the target before clicking', stats.jumpClicks >= 2 ? W.STRONG : W.MEDIUM,
+          stats.jumpClicks + ' click(s) with no movement path — typical of remote-controlled input', 'behaviour');
+      }
     }
     if (stats.teleportClicks >= 1) {
       flag('agent', 'teleport', 'Clicks without prior mouse movement', stats.teleportClicks >= 2 ? W.MEDIUM : W.WEAK,
@@ -553,8 +610,17 @@
   function getReport() {
     const list = Array.from(signals.values()).sort((a, b) => b.weight - a.weight);
     const categories = {};
+    // A VPN puts ordinary people on datacenter IPs. Count the network signals as
+    // "cloud" only when the browser itself also looks like a server; on its own
+    // a datacenter IP is reported as a VPN, not as a cloud browser or an agent.
+    const devSig = list.filter((x) => x.cat === 'cloud' && x.kind !== 'network');
+    const serverLike = devSig.reduce((n, x) => n + x.weight, 0) >= 20 && devSig.some((x) => x.weight >= 20);
+    const vpn = !!(network && network.status === 'done' && list.some((x) => x.id === 'dcip'));
     Object.keys(CATS).forEach((cat) => {
-      const s = list.filter((x) => x.cat === cat);
+      let s = list.filter((x) => x.cat === cat);
+      if (cat === 'cloud' && !serverLike) {
+        s = s.filter((x) => x.kind !== 'network');
+      }
       const score = Math.min(100, s.reduce((n, x) => n + x.weight, 0));
       categories[cat] = { label: CATS[cat], score, status: score >= 40 ? 'yes' : score >= 20 ? 'possible' : 'no', signals: s };
     });
@@ -567,7 +633,7 @@
       categories,
       signals: list,
       environment: detectEnvironment(),
-      network,
+      network: network && Object.assign({}, network, { vpnOrDatacenter: vpn, countedAsCloud: vpn && serverLike }),
       behaviour: {
         mouseMoves: stats.moves, clicks: stats.clicks, keydowns: stats.keydowns,
         touches: stats.touches, untrustedEvents: stats.untrusted,

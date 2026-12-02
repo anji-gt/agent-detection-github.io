@@ -53,11 +53,14 @@ Add `?ip=1` to the URL to run the datacenter-IP check automatically (it calls `i
 | Agent | Untrusted (script-dispatched) input events | Strong |
 | Agent | Input received while the tab is hidden | Strong |
 | Agent | Clicked the invisible honeypot link | Strong |
+| Agent | Agent control UI on the page (Claude in Chrome `#claude-agent-*`, Comet `overlay.js`, browser-use highlights) | Strong |
+| Agent | Pointer jumped straight onto the click target with no movement path | Medium → Strong |
 | Agent | `navigator.webdriver` tampered with (stealth plugins) | Medium |
 | Agent | Opened in an AI-agent browser (Comet, Atlas, Dia, Neon …) | Medium |
 | Agent | Input while window unfocused, text inserted without key presses, exact-centre clicks, robotic typing | Medium |
 | Agent | Clicks without mouse movement, programmatic scrolling | Weak → Medium |
-| Cloud | Cloud-browser provider in UA, datacenter IP (opt-in) | Strong |
+| Cloud | Cloud-browser provider in UA | Strong |
+| Cloud | VPN or datacenter IP (opt-in). Only counted when the browser also has a medium-or-stronger server sign; otherwise reported as a VPN | Strong / not counted |
 | Cloud | Software/virtual GPU (SwiftShader, llvmpipe, VMware …) | Medium |
 | Cloud | No audio/video devices, empty `navigator.languages`, no outer window size | Medium |
 | Cloud | UA claims Windows/macOS but platform or fonts say otherwise | Medium |
@@ -75,6 +78,6 @@ Add `?ip=1` to the URL to run the datacenter-IP check automatically (it calls `i
 
 - Client-side detection can be evaded by a determined, well-disguised agent. Treat scores as risk signals, not proof. For enforcement, combine with server-side checks (headers, IP reputation, rate limits).
 - An open DevTools panel triggers the DevTools-Protocol checks.
-- VPNs and iCloud Private Relay can look like a datacenter IP; Linux desktop users pick up weak cloud signals.
+- A VPN alone no longer marks a visitor as a cloud browser or agent; it is shown as "VPN or datacenter IP" in the network section. Linux desktop users still pick up weak cloud signals.
 - Extensions that only add CSS, or run in an isolated world without touching the DOM, are invisible to the page.
 - Agents that drive a real, headed browser with OS-level input (computer-use style) look much more like people; behaviour signals are the main way to catch them.

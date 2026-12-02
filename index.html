@@ -244,7 +244,7 @@
     'cloud:noaudio': ['Audio output devices.', 'No speaker or headphone output was found, which is rare on a real computer.'],
     'cloud:notif': ['Notification permission state.', 'The browser gives two contradictory answers about notification permission — a known quirk of headless Chrome.'],
     'cloud:cloudua': ['The user-agent string.', 'It names a cloud-browser provider directly.'],
-    'cloud:dcip': ['Who owns your IP address.', 'It belongs to a cloud or hosting company rather than a home or mobile internet provider. VPNs can cause this too.'],
+    'cloud:dcip': ['Who owns your IP address.', 'It belongs to a cloud, hosting or VPN company rather than a home or mobile provider. On its own that usually means a VPN, so it only counts when the browser also looks like a server.'],
     'cloud:tzmismatch': ['Browser time zone vs. where the IP is located.', 'They differ, which happens when a browser runs in one place but connects from another (cloud or VPN).'],
 
     'inapp:ua': ['The user-agent string.', 'It contains the name of an app (such as Instagram, WhatsApp or an Electron desktop app), which apps add when they open links in their own built-in browser.'],
@@ -403,6 +403,9 @@
         $('net-org').textContent = n.org || '—';
         $('net-loc').textContent = n.location || '—';
         $('net-btn').hidden = true;
+        $('net-text').textContent = !n.vpnOrDatacenter ? 'Home or mobile network.'
+          : n.countedAsCloud ? 'Datacenter IP and server-like browser: counted as a cloud browser.'
+          : 'VPN or datacenter IP. On its own this is normal for VPN users, so it is not counted as an agent or cloud browser.';
       }
       if (n.status === 'error') { $('net-btn').disabled = false; $('net-btn').textContent = 'Retry network check'; $('net-text').textContent = 'Network check failed: ' + n.error; }
     }
