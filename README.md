@@ -1,11 +1,27 @@
-# AI Agent Detection
+# Who's opening this page?
 
-A static page (GitHub Pages ready) that detects whether it is being opened by a person or driven by an AI agent or automation tool, such as Claude in Chrome, ChatGPT agent, Perplexity Comet, browser-use, Playwright, Puppeteer, Selenium or headless Chrome. It also reports which in-app browser it is running in (Instagram, Facebook, LinkedIn, TikTok, WhatsApp, Android/iOS WebView, Electron …).
+A static, GitHub Pages–ready page that detects **how** it is being opened, in four independent categories:
+
+| Category | Examples it looks for |
+|---|---|
+| **AI agent / automation** | Claude in Chrome, ChatGPT agent / Atlas, Perplexity Comet, browser-use, Playwright, Puppeteer, Selenium, headless Chrome |
+| **Cloud / headless browser** | Browserbase-style cloud browsers, agent sandboxes, Xvfb virtual displays, datacenter IPs |
+| **In-app browser** | Instagram, Facebook, LinkedIn, TikTok, WhatsApp, X, Slack, Discord, Claude / ChatGPT desktop apps (Electron), Android/iOS WebView, WebView2, iframes / preview panes |
+| **Browser extension** | Extension resources (`chrome-extension://…`), injected elements and attributes, known extensions (Grammarly, 1Password, LastPass, Dark Reader, DeepL, Plasmo-based AI sidebars), patched browser APIs, `chrome.debugger` attached |
+
+Each category gets a score from 0 to 100: **≥ 40 = Yes**, **20–39 = Possible**, otherwise No.
 
 ## Files
 
-- `index.html`: demo page with a live verdict, signal list and behaviour test
+- `index.html`: the page, with a headline verdict, four category tiles, a signal list, environment info, an optional network check and a behaviour test
 - `agent-detect.js`: standalone detection library with no dependencies
+
+## Publish on GitHub Pages
+
+Settings → Pages → *Deploy from a branch* → `main` / `(root)`. The page is then served at
+`https://anji-gt.github.io/agent-detection-github.io/`.
+
+Add `?ip=1` to the URL to run the datacenter-IP check automatically (it calls `ipapi.co`).
 
 ## Using the library on another page
 
@@ -13,44 +29,52 @@ A static page (GitHub Pages ready) that detects whether it is being opened by a 
 <script src="agent-detect.js"></script>
 <script>
   AgentDetect.start({
+    ipLookup: false,      // true = also check for a datacenter IP via ipapi.co
+    honeypot: true,       // false = skip the invisible honeypot link
     onUpdate(report) {
-      // report.verdict: 'human' | 'suspicious' | 'agent'
-      // report.score: 0–100
-      // report.signals: [{ id, label, weight, detail, kind }]
-      // report.environment: { inAppBrowser, app, mobile, userAgent }
-      if (report.verdict === 'agent') { /* block, log, show a challenge … */ }
+      // report.detected  -> e.g. ['agent', 'cloud']
+      // report.possible  -> categories with weaker evidence
+      // report.categories.agent|cloud|inapp|extension -> { score, status: 'yes'|'possible'|'no', signals }
+      // report.verdict   -> 'human' | 'suspicious' | 'agent'  (automation only)
+      if (report.detected.includes('agent')) { /* block, log, show a challenge … */ }
     }
   });
 </script>
 ```
 
-Pass `{ honeypot: false }` to skip the invisible honeypot link.
-
 ## Signals
 
-| Type | Signal | Weight |
+| Category | Signal | Weight |
 |---|---|---|
-| Static | `navigator.webdriver === true` | Strong |
-| Static | Agent/automation token in user agent or UA client hints | Strong |
-| Static | Playwright / Puppeteer / Selenium / PhantomJS globals, `cdc_` keys | Strong |
-| Static | Chrome DevTools Protocol client attached (console serialisation trick) | Strong |
-| Static | No outer window size, empty `navigator.languages`, Chrome UA without `window.chrome` | Medium |
-| Static | Software WebGL renderer (SwiftShader / llvmpipe) | Medium |
-| Static | Inconsistent notification permission | Medium |
-| Static | No plugins on desktop Chrome | Weak |
-| Behaviour | Untrusted (script-dispatched) input events | Strong |
-| Behaviour | Clicked the invisible honeypot link | Strong |
-| Behaviour | Text inserted without key presses (CDP `Input.insertText`) | Medium |
-| Behaviour | Clicks land on exact element centres | Medium |
-| Behaviour | Superhuman or perfectly regular typing rhythm | Medium |
-| Behaviour | Clicks with no pointer movement first (desktop) | Weak → Medium |
-| Behaviour | Scrolling with no wheel / touch / keys | Weak |
-
-Score = sum of weights, capped at 100. **≥ 40 → agent**, **20–39 → suspicious**, otherwise human.
+| Agent | `navigator.webdriver === true` | Strong |
+| Agent | Agent/automation token in user agent or UA client hints | Strong |
+| Agent | Playwright / Puppeteer / Selenium / PhantomJS globals, `cdc_` keys | Strong |
+| Agent | Chrome DevTools Protocol client attached (console serialisation trick) | Strong |
+| Agent | Untrusted (script-dispatched) input events | Strong |
+| Agent | Input received while the tab is hidden | Strong |
+| Agent | Clicked the invisible honeypot link | Strong |
+| Agent | `navigator.webdriver` tampered with (stealth plugins) | Medium |
+| Agent | Opened in an AI-agent browser (Comet, Atlas, Dia, Neon …) | Medium |
+| Agent | Input while window unfocused, text inserted without key presses, exact-centre clicks, robotic typing | Medium |
+| Agent | Clicks without mouse movement, programmatic scrolling | Weak → Medium |
+| Cloud | Cloud-browser provider in UA, datacenter IP (opt-in) | Strong |
+| Cloud | Software/virtual GPU (SwiftShader, llvmpipe, VMware …) | Medium |
+| Cloud | No audio/video devices, empty `navigator.languages`, no outer window size | Medium |
+| Cloud | UA claims Windows/macOS but platform or fonts say otherwise | Medium |
+| Cloud | Desktop Linux, UTC time zone, no taskbar, default VM screen size, ≤ 2 cores / 2 GB | Weak |
+| In-app | In-app UA token (Instagram, FBAN, LinkedInApp, Electron …) | Strong |
+| In-app | Native bridge exposed (ReactNativeWebView, WebView2, WKWebView, Electron, Flutter) | Strong |
+| In-app | Page embedded in an iframe / preview pane | Medium |
+| Extension | `chrome-extension://` / `moz-extension://` resources in the page | Strong |
+| Extension | Fingerprint of a known extension | Strong |
+| Extension | Foreign custom elements or attributes injected after load | Medium |
+| Extension | Built-in functions (`fetch`, `history.pushState` …) patched | Medium |
+| Extension | DevTools Protocol attached in a normal desktop browser (`chrome.debugger`) | Medium |
 
 ## Limitations
 
-- Client-side detection can be evaded by a determined, well-disguised agent. Treat the score as a risk signal, not proof. For enforcement, combine it with server-side checks (request headers, IP reputation, rate limits).
-- An open DevTools panel triggers the CDP check.
-- Cloud VMs and some low-end devices use software WebGL, which adds a medium signal.
-- Agents that drive a real, headed browser with OS-level mouse and keyboard input (computer-use style) look much more like humans. Behaviour signals are the main way to catch them.
+- Client-side detection can be evaded by a determined, well-disguised agent. Treat scores as risk signals, not proof. For enforcement, combine with server-side checks (headers, IP reputation, rate limits).
+- An open DevTools panel triggers the DevTools-Protocol checks.
+- VPNs and iCloud Private Relay can look like a datacenter IP; Linux desktop users pick up weak cloud signals.
+- Extensions that only add CSS, or run in an isolated world without touching the DOM, are invisible to the page.
+- Agents that drive a real, headed browser with OS-level input (computer-use style) look much more like people; behaviour signals are the main way to catch them.
