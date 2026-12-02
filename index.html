@@ -77,6 +77,23 @@
   details summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
   pre { background: var(--bg); padding: 12px; border-radius: 10px; overflow: auto; font-size: .78rem; }
   footer { color: var(--muted); font-size: .82rem; margin-top: 24px; }
+
+  .why { border-left: 4px solid var(--yes); }
+  .why.maybe { border-left-color: var(--maybe); }
+  .why-cat + .why-cat { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .why-cat h3 { margin: 0 0 4px; font-size: 1.05rem; }
+  .why-cat .verdict-line { margin: 0 0 12px; color: var(--muted); font-size: .9rem; }
+  .why-cat ol { margin: 0; padding-left: 1.3em; }
+  .why-cat li { margin: 0 0 14px; }
+  .why-cat li::marker { color: var(--muted); font-weight: 700; }
+  .why-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
+  .why-head .w { padding: 2px 8px; }
+  .why-k { color: var(--muted); font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; margin-top: 6px; }
+  .why-v { font-size: .92rem; word-break: break-word; }
+  .why-v.found { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .82rem; background: var(--bg); padding: 6px 8px; border-radius: 8px; }
+  .math { margin: 4px 0 0; font-size: .88rem; background: var(--bg); padding: 10px 12px; border-radius: 10px; font-variant-numeric: tabular-nums; }
+  .math b { color: var(--ink); }
+  .caveat { color: var(--muted); font-size: .85rem; margin: 10px 0 0; }
 </style>
 </head>
 <body>
@@ -90,6 +107,11 @@
 
   <section class="tiles" id="tiles">
     <!-- filled by script -->
+  </section>
+
+  <section class="card why" id="why" hidden aria-live="polite">
+    <h2>Why we think this</h2>
+    <div id="why-body"></div>
   </section>
 
   <section class="card">
@@ -166,6 +188,152 @@
     $('tiles').appendChild(t);
   });
 
+  // Plain-language explanation for every signal: [what we checked, why it points to this category]
+  const EXPLAIN = {
+    'agent:webdriver': ['The browser\'s own "under automation" flag (navigator.webdriver).',
+      'Browsers turn this flag on when they are started by automation software such as Selenium, Playwright or Puppeteer. A person opening Chrome normally never has it set.'],
+    'agent:stealth': ['Whether the automation flag has been rewritten by a script.',
+      'Stealth tools hide the automation flag by replacing it. A replaced flag is itself evidence: ordinary browsers never touch it.'],
+    'agent:ua': ['The user-agent string the browser sends to identify itself.',
+      'It contains the name of a bot, crawler or automation tool. Normal browsers identify as Chrome, Safari, Firefox or Edge.'],
+    'agent:ua-ch': ['The browser brand list (User-Agent Client Hints).',
+      'The browser calls itself "Headless", meaning it runs with no visible window — the standard way automation runs Chrome.'],
+    'agent:aibrowser': ['Whether this is a browser with a built-in AI agent.',
+      'Browsers like Perplexity Comet or ChatGPT Atlas let an AI agent click and type on pages for the user. A person may still be browsing, but the agent can take over at any moment.'],
+    'agent:globals': ['Hidden variables that automation frameworks leave in the page.',
+      'Playwright, Puppeteer, Selenium and similar tools inject helper objects with known names. Their presence means one of those tools is connected to this tab.'],
+    'agent:attrs': ['Attributes on the page\'s root <html> element.',
+      'Selenium and WebDriver drivers mark the page with "webdriver"/"selenium" attributes while they control it.'],
+    'agent:cdp': ['Whether the Chrome DevTools Protocol is reading this page.',
+      'We log a trap object to the console. It is only read if a remote-control client (Puppeteer, Playwright, browser-use, or an agent extension using Chrome\'s debugger) is connected — or if you have DevTools open yourself.'],
+    'agent:untrusted': ['Whether clicks, keys and mouse moves came from real input devices.',
+      'The browser labels every event it did not receive from a real mouse, keyboard or touchscreen as "untrusted". These events were created by a script.'],
+    'agent:hiddeninput': ['Page visibility at the moment input arrived.',
+      'The page received a click or key press while its tab was in the background. A person cannot click on a tab they cannot see; remote-control tools can.'],
+    'agent:unfocused': ['Window focus at the moment input arrived.',
+      'A real click or key press always focuses the window first. Input arriving while the window is not focused is typical of agents driving the tab through the debugger.'],
+    'agent:teleport': ['Mouse movement before each click.',
+      'People move the pointer to a button before clicking it. These clicks happened with no pointer movement beforehand — the cursor "teleported" to the target.'],
+    'agent:center': ['Where inside each button or link the click landed.',
+      'Agents compute an element\'s exact centre and click there. People land slightly off-centre each time; hitting the exact centre pixel repeatedly is very unlikely.'],
+    'agent:fasttype': ['Time between key presses.',
+      'The average gap was under 15 ms — faster than anyone can type (fast typists average 100+ ms).'],
+    'agent:robotype': ['How much the gap between key presses varies.',
+      'Human typing rhythm is uneven. These keys arrived at almost perfectly regular intervals, like a machine replaying them.'],
+    'agent:inserttext': ['Whether text appeared without the matching key presses.',
+      'A whole word or more appeared in the field in one step without any keys being pressed — how agents fill forms. Paste, autofill and dictation are excluded.'],
+    'agent:progscroll': ['What caused the page to scroll.',
+      'The page scrolled a long way with no mouse wheel, touch or keyboard activity — it was scrolled by code, as agents do to bring elements into view.'],
+    'agent:honeypot': ['An invisible link that people cannot see or reach with the keyboard.',
+      'It is hidden off-screen and from screen readers. Only software reading the page\'s code can find and click it.'],
+
+    'cloud:outer': ['The size of the browser window frame.', 'The window reports zero width and height, which only happens when there is no real window — a headless browser on a server.'],
+    'cloud:lang': ['The browser\'s language list.', 'Empty. Every normal browser has at least one language configured; headless setups often have none.'],
+    'cloud:nochrome': ['Chrome\'s built-in window.chrome object.', 'The browser claims to be Chrome but lacks this object, which real desktop Chrome always has. Typical of headless or disguised browsers.'],
+    'cloud:plugins': ['Built-in browser plugins.', 'Desktop Chrome always lists its PDF viewer plugins. None were listed, as in headless mode.'],
+    'cloud:nowebgl': ['3D graphics (WebGL) support.', 'Unavailable on a desktop browser, which suggests there is no graphics card — common on servers.'],
+    'cloud:webgl': ['The graphics card name reported to the page.', 'It is a software renderer or virtual GPU, not real hardware. Cloud machines and virtual machines have no physical graphics card.'],
+    'cloud:linux': ['The operating system.', 'Desktop Linux. Most cloud and agent browsers run on Linux servers (a weak sign on its own — some people use Linux).'],
+    'cloud:uaspoof': ['Whether the claimed operating system matches the real one.', 'The browser says it is Windows or macOS but the system underneath says otherwise. Cloud browsers often fake the OS to look like a normal user.'],
+    'cloud:fonts': ['Fonts installed on the machine.', 'The browser claims Windows or macOS but that system\'s standard fonts are missing — likely a Linux server pretending to be a desktop.'],
+    'cloud:tz': ['The computer\'s time zone.', 'UTC is the default on servers. People\'s computers are normally set to their local time zone.'],
+    'cloud:notaskbar': ['Usable screen area vs. full screen size.', 'They are identical, meaning there is no taskbar or dock — typical of the virtual displays cloud browsers use.'],
+    'cloud:vmres': ['Screen resolution.', 'A default virtual-machine size (like 1280×720 at 1x) rather than a typical laptop or monitor screen.'],
+    'cloud:lowres': ['CPU cores and memory.', 'Very few cores or little memory for a desktop — typical of small cloud instances.'],
+    'cloud:nodevices': ['Audio and video devices.', 'No speakers, microphones or cameras at all. Real computers and phones have at least an audio output; servers don\'t.'],
+    'cloud:noaudio': ['Audio output devices.', 'No speaker or headphone output was found, which is rare on a real computer.'],
+    'cloud:notif': ['Notification permission state.', 'The browser gives two contradictory answers about notification permission — a known quirk of headless Chrome.'],
+    'cloud:cloudua': ['The user-agent string.', 'It names a cloud-browser provider directly.'],
+    'cloud:dcip': ['Who owns your IP address.', 'It belongs to a cloud or hosting company rather than a home or mobile internet provider. VPNs can cause this too.'],
+    'cloud:tzmismatch': ['Browser time zone vs. where the IP is located.', 'They differ, which happens when a browser runs in one place but connects from another (cloud or VPN).'],
+
+    'inapp:ua': ['The user-agent string.', 'It contains the name of an app (such as Instagram, WhatsApp or an Electron desktop app), which apps add when they open links in their own built-in browser.'],
+    'inapp:bridge': ['Special objects that apps expose to pages they host.', 'These bridges let a native app talk to the page. They only exist inside app WebViews, never in a normal browser.'],
+    'inapp:framed': ['Whether this page is shown inside another page.', 'It is embedded in an iframe, as in preview panes, chat apps and some agent tools.'],
+    'inapp:standalone': ['Browser interface visibility.', 'The page is displayed without the usual address bar and tabs, as inside an app shell.'],
+
+    'extension:debugger': ['Whether a debugger is attached in a normal (not headless) browser.', 'Agent extensions such as Claude in Chrome control tabs through Chrome\'s debugger. An open DevTools panel also triggers this.'],
+    'extension:exturl': ['Files loaded into the page.', 'Some come from a browser extension (chrome-extension:// addresses). The page did not load them; an extension added them.'],
+    'extension:known': ['Fingerprints of popular extensions.', 'Markers that these specific extensions add to every page they run on were found.'],
+    'extension:foreign': ['Elements in the page that the page itself did not create.', 'New custom elements appeared after loading — usually an extension\'s toolbar, sidebar or overlay.'],
+    'extension:attrs': ['Attributes on <html> and <body>.', 'New attributes were added after the page loaded. Extensions often tag the page this way.'],
+    'extension:patched': ['Whether built-in browser functions are original.', 'Functions like fetch or history.pushState have been replaced by other code. Extensions (and stealth automation) do this to watch or change what the page does.'],
+  };
+
+  const WHY_TITLE = {
+    agent: 'Why this looks like an AI agent or automation',
+    cloud: 'Why this looks like a cloud / headless browser',
+    inapp: 'Why this looks like an in-app browser',
+    extension: 'Why we think browser extensions are active',
+  };
+  const WHY_CAVEAT = {
+    agent: 'One strong signal is enough for "Yes". If you are a person and see this, an open DevTools panel or a testing tool is the usual cause.',
+    cloud: 'Server-like hardware and settings add up. A VPN, a Linux desktop or a virtual machine can also produce some of these.',
+    inapp: 'In-app browsers are usually people, just inside another app — this is not a sign of automation by itself.',
+    extension: 'Most extensions (password managers, grammar tools) are harmless. Agent extensions that control the tab are flagged under "AI agent" as well.',
+  };
+  const WLABEL = (w) => (w >= 40 ? ['s', 'STRONG'] : w >= 20 ? ['m', 'MEDIUM'] : ['l', 'WEAK']);
+  let lastWhyKey = '';
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function renderWhy(r) {
+    const cats = ORDER.filter((c) => r.categories[c].status !== 'no');
+    const key = cats.map((c) => c + ':' + r.categories[c].signals.map((s) => s.id + s.weight + s.detail).join('|')).join('/');
+    if (key === lastWhyKey) return; // nothing changed — keep the panel stable
+    lastWhyKey = key;
+
+    const box = $('why'), body = $('why-body');
+    box.hidden = cats.length === 0;
+    box.classList.toggle('maybe', cats.length > 0 && r.detected.length === 0);
+    body.innerHTML = '';
+
+    cats.forEach((c) => {
+      const cat = r.categories[c];
+      const wrap = el('div', 'why-cat');
+      wrap.appendChild(el('h3', null, WHY_TITLE[c]));
+      wrap.appendChild(el('p', 'verdict-line',
+        'Verdict: ' + STATUS[cat.status] + ' — score ' + cat.score + '/100 from ' + cat.signals.length + ' signal' + (cat.signals.length === 1 ? '' : 's') + '.'));
+
+      const ol = el('ol');
+      cat.signals.forEach((s) => {
+        const li = el('li');
+        const head = el('div', 'why-head');
+        const [wc, wl] = WLABEL(s.weight);
+        head.appendChild(el('span', 'w ' + wc, wl + ' +' + s.weight));
+        head.appendChild(el('span', null, s.label));
+        li.appendChild(head);
+        const ex = EXPLAIN[c + ':' + s.id] || ['—', ''];
+        li.appendChild(el('div', 'why-k', 'What we checked'));
+        li.appendChild(el('div', 'why-v', ex[0]));
+        if (s.detail) {
+          li.appendChild(el('div', 'why-k', 'What we found'));
+          li.appendChild(el('div', 'why-v found', s.detail));
+        }
+        li.appendChild(el('div', 'why-k', 'Why it matters'));
+        li.appendChild(el('div', 'why-v', ex[1]));
+        ol.appendChild(li);
+      });
+      wrap.appendChild(ol);
+
+      // How the score adds up
+      const raw = cat.signals.reduce((n, s) => n + s.weight, 0);
+      const math = el('p', 'math');
+      math.appendChild(document.createTextNode('Score: ' + cat.signals.map((s) => s.weight).join(' + ') + ' = ' + raw +
+        (raw > 100 ? ' → capped at 100' : '') + '. '));
+      const b = el('b', null, cat.score >= 40 ? '40 or more means Yes.' : '20–39 means Possible.');
+      math.appendChild(b);
+      wrap.appendChild(math);
+      wrap.appendChild(el('p', 'caveat', WHY_CAVEAT[c]));
+      body.appendChild(wrap);
+    });
+  }
+
   function list(arr) {
     return arr.length <= 1 ? arr.join('') : arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
   }
@@ -198,6 +366,8 @@
       t.querySelector('.bar i').style.width = cat.score + '%';
       t.querySelector('.why').textContent = cat.signals.length ? cat.signals[0].label + (cat.signals.length > 1 ? ' +' + (cat.signals.length - 1) + ' more' : '') : 'No signals';
     });
+
+    renderWhy(r);
 
     // Signals
     const ul = $('signals');
